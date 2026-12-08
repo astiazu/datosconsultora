@@ -20,6 +20,7 @@ Cada cambio que realicemos en el proyecto **debe quedar documentado en esta bit�
 | # | Fecha | Commit | Tipo | Resumen |
 |---|---|---|---|---|
 | 001 | 2026-12-08 | `b575c5d` | `docs` | Auditoría inicial completa y creación de `Docs/` desde base `51441ba`. |
+| 002 | 2026-12-08 | `35fd3dd` | `infra` | Infraestructura Docker + `uv`, PostgreSQL 16, Redis 7, Celery, `pytest`, `PyJWT` y `pydantic`. |
 
 ---
 
@@ -60,6 +61,51 @@ Archivos creados:
   - `B-03`: Playwright y `time.sleep(20)` / `time.sleep(62)` corren síncronamente dentro de Flask/Gunicorn.
   - `B-04`: Manejo de lotes fallidos roto en `GroqLLMClient.analizar_sentimientos`.
   - `B-05` a `B-12`: `Conversation.get_participant` mal indentado, fallback muerto en `ScraperService`, `pytest.ini` mal apuntado, `test_flask_analysis.py` duplicado, `init_db` duplicado y sin seeding de planes, `TokenMonitor` sin headers reales, filesystem efímero en Render y sin Alembic.
+
+---
+
+## Entrada #002 — Infraestructura Docker + `uv`, PostgreSQL, Redis, Celery, `pytest`, `PyJWT` y `pydantic`
+
+- **Fecha:** 2026-12-08
+- **Rama:** `dev-emi`
+- **Commit:** `35fd3dd` (`35fd3ddd168b8471a5f9e88aaf56bf5eb8f23a9a`)
+
+### Qué cambió
+Se creó la infraestructura completa de contenedores y gestión de dependencias con `uv` sin modificar ningún archivo de aplicación proveniente de `main`. Incluye PostgreSQL 16, Redis 7, Celery (`worker` + `beat`), servicio de tests con `pytest`, y las librerías `PyJWT` y `pydantic` (`pydantic-settings`) listas para las próximas fases.
+
+### Por qué
+- Reproducir un entorno idéntico a producción (PostgreSQL + Redis + Python 3.12 + FFmpeg + Playwright) de forma aislada y rápida.
+- Preparar la base asíncrona (**Celery + Redis**) necesaria para sacar de Flask/Gunicorn las tareas pesadas (Playwright, `MonitorAgent`, `InformeService`, extracciones).
+- Acelerar builds e instalaciones con **`uv`** y lockfile determinístico (`uv.lock`), evitando descargar PyTorch (~2 GB) al mover `openai-whisper` a un extra opcional.
+- Incorporar **`PyJWT`** (ausente en `main`) y **`pydantic` / `pydantic-settings`** (hasta ahora solo dependencia transitiva) para estandarizar autenticación JWT y validación tipada de datos/LLM en las siguientes fases.
+- Habilitar la ejecución inmediata de **`pytest`** dentro de Docker sin tocar `pytest.ini` ni el código de `main`.
+
+### Cómo
+- Se definió `pyproject.toml` con Python `3.12`, dependencias compatibles con `main` + `celery[redis]`, `redis`, `PyJWT`, `pydantic`, `pydantic-settings`, `instaloader` y grupo `dev` (`pytest`, `pytest-cov`), generando `uv.lock` (116 paquetes resueltos).
+- Se escribió `Dockerfile` multi-stage (`base`, `web`, `worker`) copiando `uv` desde `ghcr.io/astral-sh/uv:latest` e instalando el entorno virtual en `/opt/venv` (fuera de `/app` para no colisionar con el volumen bind-mount en desarrollo). El target `worker` preinstala Chromium vía `playwright install --with-deps chromium`.
+- Se creó `worker/celery_app.py` con serialización estrictamente `json` (sin `pickle`), `FlaskContextTask` con carga diferida y tarea `ping` para verificar conectividad Redis ↔ Celery.
+- Se creó `docker-compose.yml` con `postgres:16-alpine`, `redis:7-alpine` (puerto host `6380:6379` por defecto para evitar colisión con Redis local en `6379`), `web`, `celery_worker`, `celery_beat` y perfil `test`.
+- **Verificación ejecutada en Docker:**
+  - `docker compose config --quiet` → OK.
+  - `docker compose build web` → OK (78 paquetes instalados con `uv` en 27.8 s).
+  - Imports dentro del contenedor → `IMPORTS_OK` (`pydantic 2.14.4`, `PyJWT 2.15.1`, `celery 5.7.0`, `redis`, `psycopg`, `pytest`, `instaloader`, `worker.celery_app`).
+  - Conectividad Redis → `REDIS_PING: True`.
+  - Suite `pytest` en Docker contra PostgreSQL y Redis → **20 passed in 8.90s**.
+
+### Dónde
+Archivos creados:
+- `pyproject.toml` — Definición del proyecto y dependencias para `uv`.
+- `uv.lock` — Lockfile determinístico de dependencias.
+- `Dockerfile` — Imagen multi-stage (`base`, `web`, `worker`) con `uv` y Python 3.12.
+- `docker-compose.yml` — Stack local: `postgres`, `redis`, `web`, `celery_worker`, `celery_beat` y perfil `test`.
+- `.dockerignore` — Exclusiones para mantener liviano y limpio el contexto de build.
+- `.env.example` — Plantilla completa de variables de entorno (incluyendo PostgreSQL, Redis, Celery y JWT).
+- `worker/__init__.py` — Inicialización de paquete para `worker`.
+- `worker/celery_app.py` — Configuración de Celery + Redis con `FlaskContextTask` y tarea `ping`.
+- `Docs/06_INFRAESTRUCTURA_DOCKER.md` — Guía técnica y comandos de uso diario de la infraestructura.
+
+Archivos modificados:
+- `Docs/README.md` — Agregado enlace a `06_INFRAESTRUCTURA_DOCKER.md` en el índice.
 
 ---
 
