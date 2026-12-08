@@ -4,6 +4,8 @@ Registro cronológico y trazable de cada cambio realizado sobre la rama `dev-emi
 
 ## Regla de Registro (Convención Obligatoria)
 
+> Ver también [CONVENCIONES.md](./CONVENCIONES.md) para las reglas de **Google Style Docstrings**, docstrings de scripts, **SQLAlchemy 2.0** (incluyendo el formato detallado de tablas con `Attributes:` alineados y `mapped_column` multilínea comentado) y **Pydantic v2**.
+
 Cada cambio que realicemos en el proyecto **debe quedar documentado en esta bitácora** con los siguientes campos:
 
 - **Fecha y Rama:** cuándo y en qué rama se aplicó.
@@ -21,6 +23,7 @@ Cada cambio que realicemos en el proyecto **debe quedar documentado en esta bit�
 |---|---|---|---|---|
 | 001 | 2026-12-08 | `b575c5d` | `docs` | Auditoría inicial completa y creación de `Docs/` desde base `51441ba`. |
 | 002 | 2026-12-08 | `35fd3dd` | `infra` | Infraestructura Docker + `uv`, PostgreSQL 16, Redis 7, Celery, `pytest`, `PyJWT` y `pydantic`. |
+| 003 | 2026-12-08 | `aceb7f1` | `feat` | Flask + SQLAlchemy 2.0 (22 modelos documentados), Pydantic v2 (`config` + `schemas`) y `CONVENCIONES.md`. |
 
 ---
 
@@ -106,6 +109,49 @@ Archivos creados:
 
 Archivos modificados:
 - `Docs/README.md` — Agregado enlace a `06_INFRAESTRUCTURA_DOCKER.md` en el índice.
+
+---
+
+## Entrada #003 — Flask + SQLAlchemy 2.0 (22 modelos), Pydantic v2 y Convenciones Google Docstrings
+
+- **Fecha:** 2026-12-08
+- **Rama:** `dev-emi`
+- **Commit:** `aceb7f1` (`aceb7f1b94a8b075a4245eeb50a126db586b110b`)
+
+### Qué cambió
+Se estableció la regla de documentación en estilo **Google Style Docstrings + docstring de script/módulo** (`Docs/CONVENCIONES.md`), se mantuvo **Flask** como framework principal (respetando la base del repositorio original), se modernizó el núcleo de configuración y extensiones con **Pydantic Settings** (`app/config.py`) y **SQLAlchemy 2.0 síncrono** (`app/extensions.py`, `app/__init__.py`), se migraron y documentaron las **22 tablas** de `app/models.py` al estándar SQLAlchemy 2.0 con `Attributes:` alineados y `mapped_column(...)` multilínea comentado, y se creó la capa inicial de esquemas **Pydantic v2** en `app/schemas/`.
+
+### Por qué
+- Alinear el repositorio con SQLAlchemy 2.0 idiomático (el proyecto ya instalaba SQLAlchemy 2.x vía `Flask-SQLAlchemy`, pero el código seguía en sintaxis legacy 1.x generando `LegacyAPIWarning` y careciendo de tipado, `back_populates`, cascadas e índices en FKs).
+- Centralizar y validar la configuración con `pydantic-settings` (Flask, PostgreSQL/SQLite, Redis, Celery, PyJWT) en lugar de leer `os.environ` de forma dispersa.
+- Preparar contratos tipados con Pydantic v2 (`app/schemas/`) para autenticación/JWT, análisis semántico y monitoreo de marcas.
+- Dejar documentado cada archivo y cada columna ORM con un formato legible, consistente y autodocumentado para el equipo.
+
+### Cómo
+- Se creó `Docs/CONVENCIONES.md` detallando Google Style Docstrings, docstring de módulo y el estándar exacto para tablas SQLAlchemy 2.0.
+- Se creó `app/config.py` con `Settings(BaseSettings)` y `normalize_database_url()` para PostgreSQL (`psycopg` v3) y SQLite.
+- Se creó `app/extensions.py` con `Base(DeclarativeBase)` y `db = SQLAlchemy(model_class=Base)`, desacoplando extensiones de `app/__init__.py`.
+- Se actualizó `app/__init__.py` para usar `Settings`, `db.session.get(...)` y `db.session.scalars(select(...))`, manteniendo `app = create_app()` y `init_db(app)` por compatibilidad con `Procfile` y workers.
+- Se migraron los 22 modelos de `app/models.py` a `Mapped` / `DynamicMapped` (preservando `lazy="dynamic"` en `roles`, `snapshots`, `estados`, etc. para compatibilidad 100% con templates Jinja2 y rutas existentes), `mapped_column(...)` multilínea comentado, `back_populates`, `cascade="all, delete-orphan"`, índices y consultas internas con `select()`/`func.count()`.
+- Se crearon los esquemas Pydantic v2 en `app/schemas/` (`auth.py`, `analysis.py`, `monitor.py`) con `from_attributes=True`, validadores y soporte para `JWTPayloadSchema` con `PyJWT`.
+- **Verificación ejecutada en Docker:**
+  - `pytest` en contenedor contra PostgreSQL 16 y Redis 7 (`app/tests/test_sqlalchemy2_pydantic.py` + 20 tests de regresión existentes) → **24 passed in 8.62s**.
+
+### Dónde
+Archivos creados:
+- `Docs/CONVENCIONES.md` — Reglas de Google Style Docstrings, docstrings de scripts, SQLAlchemy 2.0 y Pydantic v2.
+- `app/config.py` — Configuración validada con `pydantic-settings`.
+- `app/extensions.py` — `Base(DeclarativeBase)` y extensiones compartidas de Flask.
+- `app/schemas/__init__.py` — Exportación central de esquemas Pydantic v2.
+- `app/schemas/auth.py` — `UserRegisterSchema`, `UserLoginSchema`, `UserReadSchema` y `JWTPayloadSchema`.
+- `app/schemas/analysis.py` — `AnalysisRequestSchema`, `SemanticItemSchema` y `SemanticBatchSchema`.
+- `app/schemas/monitor.py` — `MarcaCreateSchema` y `MarcaSnapshotSchema`.
+- `app/tests/test_sqlalchemy2_pydantic.py` — Suite unitaria de configuración, modelos SQLAlchemy 2.0 (relaciones dinámicas y cascada), esquemas Pydantic v2 y roundtrip PyJWT.
+
+Archivos modificados:
+- `app/__init__.py` — Integración con `app.config.Settings`, `app.extensions` y consultas SQLAlchemy 2.0.
+- `app/models.py` — Migración completa de los 22 modelos a SQLAlchemy 2.0 con docstrings Google Style (`Attributes:` alineados) y `mapped_column` multilínea comentado.
+- `Docs/README.md` — Agregado enlace a `CONVENCIONES.md`.
 
 ---
 
