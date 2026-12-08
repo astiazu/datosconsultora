@@ -9,11 +9,15 @@ instance/
 __pycache__/
 *.pyc
 *.pyo
+.venv/
 venv/
 env/
 
-# Uploads
+# Uploads y artefactos sensibles/generados
 uploads/
+informes/
+*.b64.txt
+*.pkl
 
 # IDE
 .vscode/

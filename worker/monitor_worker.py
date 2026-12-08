@@ -62,12 +62,14 @@ def procesar_expediente(browser, expediente: ExpedienteMonitoreado) -> None:
     archivo_temporal_sesion = None
     if sesion:
         # Playwright pide un path para storage_state, asi que volcamos el
-        # contenido guardado en la base a un archivo temporal.
+        # contenido guardado en la base (descifrado) a un archivo temporal.
         import tempfile
+        from app.utils.crypto import decrypt_secret
+
         archivo_temporal_sesion = tempfile.NamedTemporaryFile(
             mode="w", suffix=".json", delete=False, encoding="utf-8"
         )
-        archivo_temporal_sesion.write(sesion.storage_state_json)
+        archivo_temporal_sesion.write(decrypt_secret(sesion.storage_state_json))
         archivo_temporal_sesion.close()
         kwargs["storage_state"] = archivo_temporal_sesion.name
 

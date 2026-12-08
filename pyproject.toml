@@ -33,12 +33,13 @@ dependencies = [
     "markdown>=3.5",
     "instaloader>=4.12",
 
-    # Infraestructura nueva (dev-emi): Celery, Redis, JWT y Pydantic
+    # Infraestructura nueva (dev-emi): Celery, Redis, JWT, Pydantic y sanitización HTML
     "celery[redis]>=5.4.0",
     "redis>=5.0.0",
     "PyJWT>=2.9.0",
     "pydantic>=2.9.0",
     "pydantic-settings>=2.5.0",
+    "nh3>=0.2.18",
 ]
 
 [project.optional-dependencies]

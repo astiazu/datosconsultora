@@ -14,12 +14,12 @@ from flask_login import login_required, current_user
 from werkzeug.utils import secure_filename
 
 from app import db
-from app.models import MarcaMonitoreada
+from app.models import MarcaMonitoreada, MarcaSnapshot
 from app.utils.decorators import feature_required
 from app.utils.datetime_utils import utc_now
+from app.utils.html_sanitizer import sanitize_markdown_html
 from app.services.plan_service import puede_analizar, registrar_uso_analisis, obtener_plan_usuario
 from app.services.agentes.monitor.config.monitor_config import slugify
-from app.models import MarcaMonitoreada, MarcaSnapshot
 
 monitor_bp = Blueprint("monitor", __name__, url_prefix="/dashboard/monitor")
 
@@ -201,26 +201,40 @@ def correr_monitor(marca_id):
 
 @monitor_bp.route("/<int:marca_id>/generar-informe", methods=["POST"])
 @login_required
+@feature_required("motor_semantico")
 def generar_informe(marca_id):
-    """Genera el informe de inteligencia inicial tipo Cuello."""
-    from app.models import MarcaMonitoreada, MarcaSnapshot
+    """Genera el informe inicial de inteligencia validando plan y cuota.
+
+    Args:
+        marca_id: Clave primaria de ``MarcaMonitoreada``.
+
+    Returns:
+        Redirección al panel de monitoreo con el resultado del proceso.
+    """
+    from app.services.agentes.monitor.config.monitor_config import (
+        MonitorTarget,
+        Platform,
+    )
     from app.services.agentes.monitor.informe_service import InformeService
     from app.services.scraper_service import ScraperService
-    from app.services.agentes.monitor.config.monitor_config import MonitorTarget, Platform
 
-    marca = MarcaMonitoreada.query.get_or_404(marca_id)
+    marca = db.get_or_404(MarcaMonitoreada, marca_id)
     if marca.user_id != current_user.id:
         flash("No tenés permisos sobre esa marca.", "error")
         return redirect(url_for("monitor.panel_monitor"))
 
-    # Validar plan (requiere motor_semantico = Plata+)
+    puede_usar, _, limite = puede_analizar(current_user)
+    if not puede_usar:
+        flash(
+            f"❌ Llegaste al límite de {limite} análisis este mes. Mejorá tu plan.",
+            "error",
+        )
+        return redirect(url_for("monitor.panel_monitor"))
+
     user_plan = obtener_plan_usuario(current_user)
     plan_obj = user_plan.obtener_plan_obj()
-    if not plan_obj or not plan_obj.tiene_feature("motor_semantico"):
-        flash("Esta función requiere plan Plata o superior.", "error")
-        return redirect(url_for("planes.mi_plan"))
+    plan_nombre = plan_obj.nombre if plan_obj else "plata"
 
-    # Crear target desde la marca
     platform_map = {
         "facebook": Platform.FACEBOOK,
         "instagram": Platform.INSTAGRAM,
@@ -236,7 +250,6 @@ def generar_informe(marca_id):
         html_local=marca.ultimo_export,
     )
 
-    # Instanciar servicios (IMPORTANTE: esta línea es la que faltaba)
     scraper_service = None
     try:
         scraper_service = ScraperService()
@@ -244,11 +257,8 @@ def generar_informe(marca_id):
         pass
 
     service = InformeService(scraper_service=scraper_service)
-
-    # Contexto del operador
     contexto = request.form.get("contexto", "").strip()
 
-    # Serie temporal para el anexo de evolución
     evolucion = [
         {
             "fecha": s.fecha.strftime("%d/%m %H:%M"),
@@ -261,17 +271,21 @@ def generar_informe(marca_id):
         for s in marca.snapshots.order_by(MarcaSnapshot.fecha.asc()).all()
     ]
 
-    # Generar informe
+    carpeta_usuario = _base_user() / "informes"
+    carpeta_usuario.mkdir(parents=True, exist_ok=True)
+
     resultado = service.generar(
         target,
-        user_plan=plan_obj.nombre,
+        user_plan=plan_nombre,
         contexto=contexto,
+        carpeta_informes=str(carpeta_usuario),
         evolucion=evolucion,
     )
 
     if resultado["success"]:
         marca.ultimo_informe = resultado["ruta"]
         db.session.commit()
+        registrar_uso_analisis(current_user)
         flash(
             f"✅ Informe generado: {resultado['total_comentarios']} comentarios, "
             f"{resultado['total_barridos']} búsquedas web.",
@@ -282,15 +296,22 @@ def generar_informe(marca_id):
 
     return redirect(url_for("monitor.panel_monitor"))
 
+
 @monitor_bp.route("/<int:marca_id>/ver-informe")
 @login_required
+@feature_required("motor_semantico")
 def ver_informe(marca_id):
-    """Muestra el último informe generado, renderizado como HTML."""
-    from app.models import MarcaMonitoreada, MarcaSnapshot
-    from pathlib import Path
+    """Muestra el último informe generado, sanitizado contra XSS antes de renderizar.
+
+    Args:
+        marca_id: Clave primaria de ``MarcaMonitoreada``.
+
+    Returns:
+        Template ``monitor_informe.html`` con HTML sanitizado vía ``nh3``.
+    """
     import markdown
 
-    marca = MarcaMonitoreada.query.get_or_404(marca_id)
+    marca = db.get_or_404(MarcaMonitoreada, marca_id)
     if marca.user_id != current_user.id:
         flash("No tenés permisos sobre esa marca.", "error")
         return redirect(url_for("monitor.panel_monitor"))
@@ -304,18 +325,27 @@ def ver_informe(marca_id):
     if not ruta.is_absolute():
         ruta = proyecto_dir / ruta
 
-    if not ruta.exists():
+    ruta_resuelta = ruta.resolve()
+    bases_permitidas = (_base_user().resolve(), (proyecto_dir / "informes").resolve())
+    if not any(
+        ruta_resuelta == base or base in ruta_resuelta.parents
+        for base in bases_permitidas
+    ):
+        flash("Ruta de informe inválida.", "error")
+        return redirect(url_for("monitor.panel_monitor"))
+
+    if not ruta_resuelta.exists():
         flash(f"El archivo del informe no existe: {marca.ultimo_informe}", "error")
         return redirect(url_for("monitor.panel_monitor"))
 
-    contenido_md = ruta.read_text(encoding="utf-8")
+    contenido_md = ruta_resuelta.read_text(encoding="utf-8")
 
-    contenido_html = markdown.markdown(
+    raw_html = markdown.markdown(
         contenido_md,
         extensions=["tables", "fenced_code", "nl2br"],
     )
+    contenido_html = sanitize_markdown_html(raw_html)
 
-    # ✅ Serie temporal para el gráfico de evolución
     series = marca.snapshots.order_by(MarcaSnapshot.fecha.asc()).all()
 
     return render_template(
@@ -323,6 +353,6 @@ def ver_informe(marca_id):
         marca=marca,
         contenido_html=contenido_html,
         contenido_md=contenido_md,
-        ruta=ruta.name,
-        series=series,           # ← ESTO FALTABA
+        ruta=ruta_resuelta.name,
+        series=series,
     )

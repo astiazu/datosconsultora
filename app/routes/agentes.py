@@ -126,6 +126,7 @@ def subir_sesion(jurisdiccion_id):
         flash("El archivo no parece un session.json valido.", "error")
         return redirect(url_for("agentes.panel_agentes"))
 
+    from app.utils.crypto import encrypt_secret
     from app.utils.datetime_utils import utc_now
 
     sesion = SesionJurisdiccion.query.filter_by(
@@ -135,7 +136,7 @@ def subir_sesion(jurisdiccion_id):
         sesion = SesionJurisdiccion(user_id=current_user.id, jurisdiccion=jurisdiccion_id)
         db.session.add(sesion)
 
-    sesion.storage_state_json = contenido
+    sesion.storage_state_json = encrypt_secret(contenido)
     sesion.expirada = False
     sesion.actualizado = utc_now()
     db.session.commit()

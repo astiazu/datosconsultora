@@ -34,14 +34,14 @@
             <p class="text-muted mb-2">Sin sesión conectada todavía.</p>
         {% endif %}
         <p class="small text-muted">
-            Generala en tu máquina con <code>python login_instagram_guardar_sesion.py</code>
-            (usá una <strong>cuenta secundaria</strong>) y subí acá el archivo
-            <code>sesion_instagram.b64.txt</code> que genera.
+            Exportá las cookies de tu <strong>cuenta secundaria</strong> en formato JSON
+            (debe contener al menos <code>sessionid</code>) y subí acá el archivo
+            <code>sesion_instagram.json</code>. La sesión se valida y se guarda cifrada.
         </p>
         {# ✅ enctype="multipart/form-data" es OBLIGATORIO para subir archivos #}
         <form method="POST" action="{{ url_for('plata.subir_sesion_instagram') }}"
               enctype="multipart/form-data" class="d-flex gap-2 align-items-center">
-            <input type="file" name="session_file" accept=".txt,.b64" class="form-control form-control-sm" required>
+            <input type="file" name="session_file" accept=".json" class="form-control form-control-sm" required>
             <button class="btn btn-sm btn-outline-primary">Subir</button>
         </form>
     </div>
