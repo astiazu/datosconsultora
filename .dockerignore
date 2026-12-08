@@ -1,0 +1,39 @@
+# Git & Docs
+.git
+.gitignore
+Docs/
+
+# Python caches & entornos locales
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+env/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Datos locales y secretos
+.env
+.env.*
+!.env.example
+instance/
+uploads/
+*.db
+*.sqlite3
+sesion_instagram.b64.txt
+
+# Archivos residuales / dumps pesados del repo
+app.zip
+codigos*.txt
+informes/
+handoff.txt
+test_mios/
+
+# IDEs
+.vscode/
+.idea/
+*.swp

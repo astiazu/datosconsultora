@@ -27,6 +27,7 @@ Esta carpeta centraliza el análisis técnico completo, los hallazgos de auditor
 | [03_MOTOR_MIC_Y_CONECTORES.md](./03_MOTOR_MIC_Y_CONECTORES.md) | Arquitectura del MIC, prompts, proveedores LLM, conectores de redes y agentes. |
 | [04_SEGURIDAD_BUGS_Y_DEUDA_TECNICA.md](./04_SEGURIDAD_BUGS_Y_DEUDA_TECNICA.md) | Auditoría priorizada: vulnerabilidades críticas, bugs confirmados y deuda técnica. |
 | [05_PLAN_DE_MEJORAS.md](./05_PLAN_DE_MEJORAS.md) | Hoja de ruta ejecutable por fases (seguridad, estabilidad, arquitectura y escalabilidad). |
+| [06_INFRAESTRUCTURA_DOCKER.md](./06_INFRAESTRUCTURA_DOCKER.md) | Guía de Docker Compose, `uv`, PostgreSQL, Redis, Celery y `pytest` en `dev-emi`. |
 
 ---
 

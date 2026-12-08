@@ -1,0 +1,144 @@
+# ==============================================================================
+# DatosConsultora - Infraestructura Docker (dev-emi)
+# Servicios: Flask (Gunicorn) + PostgreSQL + Redis + Celery (worker/beat) + pytest
+# ==============================================================================
+
+x-app-env: &app-env
+  SECRET_KEY: ${SECRET_KEY:-dev-secret-key-cambiar-en-produccion}
+  ADMIN_PASSWORD: ${ADMIN_PASSWORD:-admin123}
+  SESSION_COOKIE_SECURE: ${SESSION_COOKIE_SECURE:-false}
+  DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/${POSTGRES_DB:-datosconsultora}
+  REDIS_URL: redis://redis:6379/0
+  CELERY_BROKER_URL: redis://redis:6379/0
+  CELERY_RESULT_BACKEND: redis://redis:6379/1
+  JWT_SECRET_KEY: ${JWT_SECRET_KEY:-dev-jwt-secret-cambiar-en-produccion}
+  JWT_ALGORITHM: ${JWT_ALGORITHM:-HS256}
+  JWT_EXPIRATION_MINUTES: ${JWT_EXPIRATION_MINUTES:-60}
+  GROQ_API_KEY: ${GROQ_API_KEY:-}
+  MAIL_SERVER: ${MAIL_SERVER:-smtp.gmail.com}
+  MAIL_PORT: ${MAIL_PORT:-587}
+  MAIL_USERNAME: ${MAIL_USERNAME:-}
+  MAIL_PASSWORD: ${MAIL_PASSWORD:-}
+  MAIL_DEFAULT_SENDER: ${MAIL_DEFAULT_SENDER:-DatosConsultora <noreply@datosconsultora.ar>}
+  GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+  GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+  MP_ACCESS_TOKEN: ${MP_ACCESS_TOKEN:-}
+  MP_WEBHOOK_SECRET: ${MP_WEBHOOK_SECRET:-}
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-datosconsultora}
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres} -d ${POSTGRES_DB:-datosconsultora}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    ports:
+      - "${REDIS_PORT:-6380}:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  web:
+    build:
+      context: .
+      target: web
+    restart: unless-stopped
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      <<: *app-env
+    ports:
+      - "${PORT:-5000}:5000"
+    volumes:
+      - .:/app
+      - uploads_data:/app/instance/uploads
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    command: ["gunicorn", "app:app", "--bind", "0.0.0.0:5000", "--workers", "2", "--timeout", "300", "--reload"]
+
+  celery_worker:
+    build:
+      context: .
+      target: worker
+    restart: unless-stopped
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      <<: *app-env
+    volumes:
+      - .:/app
+      - uploads_data:/app/instance/uploads
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    command: ["celery", "-A", "worker.celery_app:celery_app", "worker", "--loglevel=info", "--concurrency=2"]
+
+  celery_beat:
+    build:
+      context: .
+      target: web
+    restart: unless-stopped
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      <<: *app-env
+    volumes:
+      - .:/app
+    depends_on:
+      redis:
+        condition: service_healthy
+    command: ["celery", "-A", "worker.celery_app:celery_app", "beat", "--loglevel=info"]
+
+  test:
+    profiles: ["test"]
+    build:
+      context: .
+      target: web
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      <<: *app-env
+      TESTING: "true"
+      SECRET_KEY: test-secret-key
+      ADMIN_PASSWORD: test-admin-password
+    volumes:
+      - .:/app
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    command: ["pytest", "app/tests", "app/services/agentes/monitor/tests", "-v"]
+
+volumes:
+  postgres_data:
+  redis_data:
+  uploads_data:
