@@ -19,7 +19,7 @@ Cada cambio que realicemos en el proyecto **debe quedar documentado en esta bit�
 
 | # | Fecha | Commit | Tipo | Resumen |
 |---|---|---|---|---|
-| 001 | 2026-12-08 | *(pendiente de hash)* | `docs` | Auditoría inicial completa y creación de `Docs/` desde base `51441ba`. |
+| 001 | 2026-12-08 | `b575c5d` | `docs` | Auditoría inicial completa y creación de `Docs/` desde base `51441ba`. |
 
 ---
 
@@ -27,7 +27,7 @@ Cada cambio que realicemos en el proyecto **debe quedar documentado en esta bit�
 
 - **Fecha:** 2026-12-08
 - **Rama:** `dev-emi` (creada desde `main` en commit base `51441ba`)
-- **Commit:** *(se registrará el hash exacto al finalizar el commit inicial)*
+- **Commit:** `b575c5d` (`b575c5d23a51e735125b6053310d3cc9078732af`)
 
 ### Qué cambió
 Se realizó un relevamiento integral del repositorio y se creó la carpeta `Docs/` con 7 documentos técnicos que describen la arquitectura real, los modelos de base de datos, el motor MIC, los conectores de redes sociales, los agentes, la auditoría de seguridad/bugs y un plan de mejoras en 4 fases.
