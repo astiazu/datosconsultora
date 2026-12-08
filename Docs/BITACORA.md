@@ -24,6 +24,7 @@ Cada cambio que realicemos en el proyecto **debe quedar documentado en esta bit�
 | 001 | 2026-12-08 | `b575c5d` | `docs` | Auditoría inicial completa y creación de `Docs/` desde base `51441ba`. |
 | 002 | 2026-12-08 | `35fd3dd` | `infra` | Infraestructura Docker + `uv`, PostgreSQL 16, Redis 7, Celery, `pytest`, `PyJWT` y `pydantic`. |
 | 003 | 2026-12-08 | `aceb7f1` | `feat` | Flask + SQLAlchemy 2.0 (22 modelos documentados), Pydantic v2 (`config` + `schemas`) y `CONVENCIONES.md`. |
+| 004 | 2026-12-08 | `5ff8da4`, `a87a200` | `security` / `feat` | Fase 0 completa (anti-RCE pickle, Fernet, anti-XSS `nh3`, permisos/cuotas, limpieza) + autenticación PyJWT en `/api/*`. |
 
 ---
 
@@ -152,6 +153,61 @@ Archivos modificados:
 - `app/__init__.py` — Integración con `app.config.Settings`, `app.extensions` y consultas SQLAlchemy 2.0.
 - `app/models.py` — Migración completa de los 22 modelos a SQLAlchemy 2.0 con docstrings Google Style (`Attributes:` alineados) y `mapped_column` multilínea comentado.
 - `Docs/README.md` — Agregado enlace a `CONVENCIONES.md`.
+
+---
+
+## Entrada #004 — Fase 0 de Seguridad Crítica + Protección PyJWT en `/api/*`
+
+- **Fecha:** 2026-12-08
+- **Rama:** `dev-emi`
+- **Commits asociados (2 commits en esta entrada):**
+  1. **`5ff8da4`** (`5ff8da44dec4c0444ed35c8f7060bd6e48393779`) — `security(fase0): eliminar RCE pickle, cifrar sesiones, mitigar XSS, proteger rutas por plan y limpiar secretos`
+  2. **`a87a200`** (`a87a200d9b11274805696810edd869f8e6961382`) — `feat(api): proteger /api/* con PyJWT, agregar /api/auth/login y /api/auth/me y validar payloads con Pydantic`
+
+### Qué cambió
+1. **Contención de seguridad crítica (`5ff8da4`):**
+   - Se eliminó la vulnerabilidad RCE por deserialización `pickle` en sesiones de Instagram (`S-01`), migrando a validación estricta de cookies en JSON y cifrado en reposo con Fernet (`app/utils/crypto.py`).
+   - Se cifró también el almacenamiento de sesiones judiciales (`SesionJurisdiccion` en `agentes.py` y `worker/monitor_worker.py`).
+   - Se eliminaron del repositorio `sesion_instagram.b64.txt` y los informes reales de terceros en `informes/`, actualizando `.gitignore` (`S-02`).
+   - Se incorporó `nh3` (`0.3.8`) y `app/utils/html_sanitizer.py` para sanitizar el HTML de informes Markdown en `monitor.py`, además de validar rutas contra path traversal y aislar carpetas de informes por usuario (`S-03`, `B-09`).
+   - Se cerró el bypass de plan agregando `@feature_required("historial")` en `historial.py`, `@feature_required("motor_semantico")` en todas las rutas de `plata.py` y validación/descuento de cuota (`puede_analizar` / `registrar_uso_analisis`) en `generar_informe` (`S-04`).
+2. **Capa de autenticación PyJWT y validación Pydantic en `/api/*` (`a87a200`):**
+   - Se creó `app/services/jwt_service.py` para emitir y verificar tokens Bearer JWT validados contra `JWTPayloadSchema`.
+   - Se agregaron `@jwt_required` y `@jwt_or_login_required` en `app/utils/decorators.py` (soportando `Authorization: Bearer <token>` sin CSRF y sesión Flask-Login con verificación CSRF explícita en métodos mutables).
+   - Se agregaron `POST /api/auth/login` y `GET /api/auth/me`, se protegieron `POST /api/analisis` y `GET /api/tokens/status`, se validó el payload de `/api/analisis` con `AnalysisRequestSchema` y se normalizó `datos_crudos` con `post_id`/`comment_id`/`user_id`/`user_name`/`date` (resolviendo además el bug `B-01` para Plan Plata+).
+
+### Por qué
+- Cerrar las 4 vulnerabilidades críticas/altas detectadas en la auditoría (`S-01` a `S-04`) antes de avanzar sobre refactorizaciones funcionales.
+- Habilitar el consumo seguro y stateless de la API `/api/*` mediante tokens Bearer JWT (`PyJWT`) sin romper las vistas HTML/Jinja2 que siguen protegidas con cookies `HttpOnly` + CSRF.
+
+### Cómo
+- **Anti-RCE y cifrado:** `validar_cookies_instagram()` permite únicamente claves whitelisted (`sessionid`, `csrftoken`, `ds_user_id`, etc.) en JSON e inyecta cookies en `loader.context._session.cookies.set(...)` sin tocar `pickle` ni archivos `.pkl`. `encrypt_secret()` / `decrypt_secret()` aplican `cryptography.fernet.Fernet` con prefijo `fernet:` manteniendo compatibilidad con datos legacy.
+- **Anti-XSS:** `sanitize_markdown_html()` usa `nh3.clean()` con lista blanca estricta de etiquetas y atributos seguros de Markdown y esquemas `http`/`https`/`mailto`.
+- **JWT híbrido seguro:** `@jwt_or_login_required` prioriza `Authorization: Bearer <token>` (inmune a CSRF) y, en su ausencia, exige sesión Flask-Login + `csrf.protect()` para `POST`/`PUT`/`PATCH`/`DELETE`.
+- **Verificación ejecutada en Docker:**
+  - Rebuild imagen `test` con `nh3==0.3.8` (`uv sync --frozen`) → OK.
+  - Suite completa (`test_api_jwt.py` + `test_security_fase0.py` + `test_sqlalchemy2_pydantic.py` + 20 tests de regresión) contra PostgreSQL 16 y Redis 7 → **32 passed in 14.31s**.
+
+### Dónde
+**Commit `5ff8da4` (Seguridad Fase 0):**
+- `app/utils/crypto.py` *(nuevo)* — Cifrado/descifrado Fernet en reposo.
+- `app/utils/html_sanitizer.py` *(nuevo)* — Sanitizador HTML Markdown con `nh3`.
+- `app/services/scraper/proveedores/instagram_instaloader.py` — Eliminación total de `pickle`, validación JSON de cookies y soporte Fernet.
+- `app/routes/plata.py` — `@feature_required("motor_semantico")` en todas las rutas y carga JSON cifrada de sesiones Instagram.
+- `app/templates/plata/extraccion.html` — Actualizado formulario a `sesion_instagram.json`.
+- `app/routes/agentes.py` y `worker/monitor_worker.py` — Cifrado/descifrado Fernet de `SesionJurisdiccion`.
+- `app/routes/historial.py` — Agregado `@feature_required("historial")` y consultas SQLAlchemy 2.0.
+- `app/routes/monitor.py` — Sanitización `nh3` en `ver_informe`, protección anti path-traversal, cuota `puede_analizar`/`registrar_uso_analisis` y carpeta por usuario en `generar_informe`.
+- `pyproject.toml`, `uv.lock` — Agregado `nh3>=0.2.18` (`0.3.8`).
+- `.gitignore` — Agregados `informes/`, `*.b64.txt`, `*.pkl`, `.venv/`.
+- Eliminados: `sesion_instagram.b64.txt`, `informes/informe_inicial_martin_porretti_2026-08-27.md`, `informes/informe_inicial_martin_porretti_2026-08-28.md`.
+- `app/tests/test_security_fase0.py` *(nuevo)* — 4 tests unitarios/integración de seguridad Fase 0.
+
+**Commit `a87a200` (Capa PyJWT en `/api/*`):**
+- `app/services/jwt_service.py` *(nuevo)* — Emisión y verificación de tokens JWT con `PyJWT` + `JWTPayloadSchema`.
+- `app/utils/decorators.py` — Decoradores `@jwt_required` y `@jwt_or_login_required` + Google Style Docstrings.
+- `app/routes/api.py` — `POST /api/auth/login`, `GET /api/auth/me`, protección JWT híbrida y validación Pydantic (`AnalysisRequestSchema`) en `/api/analisis` + fix `B-01`.
+- `app/tests/test_api_jwt.py` *(nuevo)* — 4 tests de integración JWT, expiración, RBAC admin y CSRF+Bearer.
 
 ---
 
