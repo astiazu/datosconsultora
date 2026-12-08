@@ -1,79 +1,52 @@
-# app/__init__.py
+"""Fábrica principal e inicialización de la aplicación Flask DatosConsultora.
+
+Construye la instancia de Flask utilizando configuración tipada de Pydantic
+(``app.config.Settings``) y extensiones SQLAlchemy 2.0 (``app.extensions``),
+registra los 14 Blueprints y ejecuta la inicialización idempotente de la base
+de datos.
+"""
+
+from __future__ import annotations
+
+import logging
 import os
-from flask import Flask
-from flask_sqlalchemy import SQLAlchemy
-from flask_login import LoginManager
-from flask_mail import Mail
-from flask_wtf.csrf import CSRFProtect
+
 from dotenv import load_dotenv
+from flask import Flask
+from sqlalchemy import inspect, select, text
+
+from app.config import Settings, get_settings
+from app.extensions import Base, csrf, db, login_manager, mail
 
 load_dotenv()
 
-db = SQLAlchemy()
-login_manager = LoginManager()
-mail = Mail()
-csrf = CSRFProtect()
-
-login_manager.login_view = "auth.login"
-login_manager.login_message = "Iniciá sesión para acceder a las herramientas."
+logger = logging.getLogger(__name__)
 
 
-class Config:
-    SECRET_KEY = os.environ.get("SECRET_KEY")
+def create_app(settings: Settings | None = None) -> Flask:
+    """Crea y configura una instancia de la aplicación Flask.
 
-    # Soporte dual: PostgreSQL (Render) o SQLite (local)
-    database_url = os.environ.get("DATABASE_URL")
-    if database_url:
-        if database_url.startswith("postgres://"):
-            database_url = database_url.replace("postgres://", "postgresql://", 1)
-        if database_url.startswith("postgresql://"):
-            database_url = database_url.replace("postgresql://", "postgresql+psycopg://", 1)
-        SQLALCHEMY_DATABASE_URI = database_url
-    else:
-        SQLALCHEMY_DATABASE_URI = "sqlite:///datosconsultora.db"
+    Args:
+        settings: Instancia opcional de ``Settings``. Si es ``None``, se lee y
+            valida automáticamente desde el entorno y ``.env``.
 
-    # ✅ ANTI-SSL-ERROR: valida y recicla conexiones a PostgreSQL
-    SQLALCHEMY_ENGINE_OPTIONS = {
-        "pool_pre_ping": True,         # valida conexión antes de cada query
-        "pool_recycle": 280,           # recicla cada 280s (< 300s de Render)
-        "pool_timeout": 30,
-        "connect_args": {
-            "connect_timeout": 10,
-            "keepalives": 1,
-            "keepalives_idle": 30,
-            "keepalives_interval": 10,
-            "keepalives_count": 5,
-        } if database_url else {},
-    }
+    Returns:
+        Instancia de ``Flask`` lista para servir requests o ejecutar tests.
 
-    UPLOAD_FOLDER = os.environ.get("UPLOAD_FOLDER", "uploads")
-    MAX_CONTENT_LENGTH = 200 * 1024 * 1024
-
-    MAIL_SERVER = os.environ.get("MAIL_SERVER", "smtp.gmail.com")
-    MAIL_PORT = int(os.environ.get("MAIL_PORT", 587))
-    MAIL_USE_TLS = True
-    MAIL_USE_SSL = False
-    MAIL_USERNAME = os.environ.get("MAIL_USERNAME")
-    MAIL_PASSWORD = os.environ.get("MAIL_PASSWORD")
-    MAIL_DEFAULT_SENDER = os.environ.get(
-        "MAIL_DEFAULT_SENDER",
-        "DatosConsultora <noreply@datosconsultora.ar>"
-    )
-
-    SESSION_COOKIE_SECURE = os.environ.get("SESSION_COOKIE_SECURE", "true").lower() == "true"
-    SESSION_COOKIE_HTTPONLY = True
-    SESSION_COOKIE_SAMESITE = "Lax"
-
-
-def create_app():
+    Raises:
+        RuntimeError: Si ``SECRET_KEY`` no está configurada en el entorno.
+    """
     app = Flask(__name__)
-    app.config.from_object(Config)
+    cfg = settings or get_settings()
+    app.config.from_mapping(cfg.to_flask_config())
 
     if not app.config["SECRET_KEY"]:
         raise RuntimeError("SECRET_KEY es obligatoria; configurala en el entorno.")
 
     if not os.path.isabs(app.config["UPLOAD_FOLDER"]):
-        app.config["UPLOAD_FOLDER"] = os.path.join(app.instance_path, app.config["UPLOAD_FOLDER"])
+        app.config["UPLOAD_FOLDER"] = os.path.join(
+            app.instance_path, app.config["UPLOAD_FOLDER"]
+        )
     os.makedirs(app.config["UPLOAD_FOLDER"], exist_ok=True)
 
     db.init_app(app)
@@ -82,43 +55,57 @@ def create_app():
     csrf.init_app(app)
 
     # OAuth de Google (opcional: si authlib no está instalado o falla el init,
-    # la app arranca igual con GOOGLE_ENABLED=False)
+    # la app arranca igual con GOOGLE_ENABLED=False).
     try:
         from app.services.google_oauth_service import init_oauth
+
         init_oauth(app)
     except Exception as exc:
         app.config["GOOGLE_ENABLED"] = False
-        import logging
-        logging.getLogger(__name__).warning(
-            f"⚠️ No se pudo inicializar OAuth de Google: {exc}. "
-            f"El login con Google quedará deshabilitado."
+        logger.warning(
+            "No se pudo inicializar OAuth de Google: %s. "
+            "El login con Google quedará deshabilitado.",
+            exc,
         )
 
-    from app.models import User, ContactSettings
+    from app.models import ContactSettings, User
 
     @login_manager.user_loader
-    def load_user(user_id):
-        return User.query.get(int(user_id))
+    def load_user(user_id: str) -> User | None:
+        """Carga el usuario autenticado por clave primaria con SQLAlchemy 2.0.
+
+        Args:
+            user_id: Identificador serializado de Flask-Login.
+
+        Returns:
+            Instancia de ``User`` si existe; ``None`` en caso contrario.
+        """
+        return db.session.get(User, int(user_id))
 
     @app.context_processor
-    def inject_contact():
-        cs = ContactSettings.query.first()
-        return dict(contact=cs)
+    def inject_contact() -> dict[str, ContactSettings | None]:
+        """Inyecta la configuración global de contacto en todos los templates.
 
-    from app.routes.public import public_bp
-    from app.routes.auth import auth_bp
-    from app.routes.dashboard import dashboard_bp
+        Returns:
+            Diccionario con la clave ``contact`` para Jinja2.
+        """
+        cs = db.session.scalars(select(ContactSettings).limit(1)).first()
+        return {"contact": cs}
+
     from app.routes.admin import admin_bp
-    from app.routes.servicios import servicios_bp
-    from app.routes.verificacion import verificacion_bp
-    from app.routes.cafecito import cafecito_bp
-    from app.routes.webhook import webhook_bp
-    from app.routes.planes import planes_bp
-    from app.routes.historial import historial_bp
     from app.routes.agentes import agentes_bp
     from app.routes.api import api_bp
-    from app.routes.plata import plata_bp
+    from app.routes.auth import auth_bp
+    from app.routes.cafecito import cafecito_bp
+    from app.routes.dashboard import dashboard_bp
+    from app.routes.historial import historial_bp
     from app.routes.monitor import monitor_bp
+    from app.routes.planes import planes_bp
+    from app.routes.plata import plata_bp
+    from app.routes.public import public_bp
+    from app.routes.servicios import servicios_bp
+    from app.routes.verificacion import verificacion_bp
+    from app.routes.webhook import webhook_bp
 
     app.register_blueprint(public_bp)
     app.register_blueprint(auth_bp)
@@ -139,101 +126,121 @@ def create_app():
     return app
 
 
-def _migrar_donation():
+def _migrar_donation() -> None:
+    """Aplica migración idempotente de columnas faltantes en ``donation``.
+
+    Agrega ``external_reference`` y ``mp_preference_id`` si la tabla proviene
+    de un esquema previo y crea el índice único sobre ``external_reference``.
     """
-    Migración idempotente para la tabla donation.
-    Agrega columnas faltantes (external_reference, mp_preference_id) si no existen.
-    Se ejecuta automáticamente al arrancar la app.
-    """
-    from sqlalchemy import inspect, text
-    
     insp = inspect(db.engine)
-    
-    # Verificar que la tabla existe
     if "donation" not in insp.get_table_names():
-        return  # Se creará al primer arranque normal
-    
+        return
+
     cols = [c["name"] for c in insp.get_columns("donation")]
-    
     columnas_necesarias = {
         "external_reference": "VARCHAR(100)",
         "mp_preference_id": "VARCHAR(100)",
     }
-    
-    # Agregar columnas faltantes
+
     for col, tipo in columnas_necesarias.items():
         if col not in cols:
             try:
-                db.session.execute(text(f'ALTER TABLE donation ADD COLUMN {col} {tipo}'))
+                db.session.execute(
+                    text(f"ALTER TABLE donation ADD COLUMN {col} {tipo}")
+                )
                 db.session.commit()
-                print(f"✅ Columna '{col}' agregada a donation")
-            except Exception as e:
+                logger.info("Columna '%s' agregada a donation.", col)
+            except Exception as exc:
                 db.session.rollback()
-                print(f"⚠️ Migración de '{col}' omitida: {e}")
-    
-    # Ajustar NOT NULL de external_reference si existen filas viejas sin valor
+                logger.warning("Migración de '%s' omitida: %s", col, exc)
+
     try:
         insp2 = inspect(db.engine)
         cols2 = [c["name"] for c in insp2.get_columns("donation")]
         if "external_reference" in cols2:
-            # Detectar dialecto: PostgreSQL vs SQLite
-            dialect_name = db.engine.dialect.name
-            
-            if dialect_name == "postgresql":
-                # PostgreSQL: usar cast nativo
-                db.session.execute(text("""
-                    UPDATE donation 
-                    SET external_reference = 'legacy-' || id::text 
-                    WHERE external_reference IS NULL
-                """))
+            if db.engine.dialect.name == "postgresql":
+                db.session.execute(
+                    text(
+                        """
+                        UPDATE donation
+                        SET external_reference = 'legacy-' || id::text
+                        WHERE external_reference IS NULL
+                        """
+                    )
+                )
             else:
-                # SQLite y otros: usar CAST estándar
-                db.session.execute(text("""
-                    UPDATE donation 
-                    SET external_reference = 'legacy-' || CAST(id AS TEXT) 
-                    WHERE external_reference IS NULL
-                """))
-            
+                db.session.execute(
+                    text(
+                        """
+                        UPDATE donation
+                        SET external_reference = 'legacy-' || CAST(id AS TEXT)
+                        WHERE external_reference IS NULL
+                        """
+                    )
+                )
             db.session.commit()
-    except Exception as e:
+    except Exception as exc:
         db.session.rollback()
-        print(f"⚠️ No se pudo poblar external_reference legacy: {e}")
-    
-    # Crear índice único para external_reference si no existe
+        logger.warning("No se pudo poblar external_reference legacy: %s", exc)
+
     try:
         idx_existentes = [i["name"] for i in insp.get_indexes("donation")]
         if "uq_donation_external_reference" not in idx_existentes:
-            db.session.execute(text(
-                'CREATE UNIQUE INDEX uq_donation_external_reference '
-                'ON donation (external_reference)'
-            ))
+            db.session.execute(
+                text(
+                    "CREATE UNIQUE INDEX uq_donation_external_reference "
+                    "ON donation (external_reference)"
+                )
+            )
             db.session.commit()
-            print("✅ Índice único external_reference creado")
-    except Exception as e:
+            logger.info("Índice único external_reference creado.")
+    except Exception as exc:
         db.session.rollback()
-        print(f"⚠️ No se pudo crear índice único: {e}")
+        logger.warning("No se pudo crear índice único en donation: %s", exc)
 
 
-def init_db(app):
-    from app.models import User, ContactSettings, Role
-    with app.app_context():
+def init_db(flask_app: Flask) -> None:
+    """Inicializa el esquema de base de datos y los registros semilla básicos.
+
+    Crea las tablas faltantes, ejecuta la migración idempotente de ``donation``
+    y asegura la existencia de ``ContactSettings``, roles base (``admin`` y
+    ``usuario``) y el usuario administrador inicial.
+
+    Args:
+        flask_app: Instancia de ``Flask`` sobre la que se abrirá el contexto.
+
+    Raises:
+        RuntimeError: Si falta ``ADMIN_PASSWORD`` al crear el usuario admin
+            inicial por primera vez.
+    """
+    from app.models import ContactSettings, Role, User
+
+    with flask_app.app_context():
         db.create_all()
-        
-        # ✅ Migración automática de tabla donation
         _migrar_donation()
 
-        if not ContactSettings.query.first():
+        if db.session.scalars(select(ContactSettings).limit(1)).first() is None:
             db.session.add(ContactSettings())
 
-        if not Role.query.filter_by(nombre="admin").first():
+        if (
+            db.session.scalars(select(Role).where(Role.nombre == "admin")).first()
+            is None
+        ):
             db.session.add(Role(nombre="admin", descripcion="Administrador del sistema"))
             db.session.add(Role(nombre="usuario", descripcion="Usuario estándar"))
 
-        if not User.query.filter_by(email="admin@datosconsultora.ar").first():
+        if (
+            db.session.scalars(
+                select(User).where(User.email == "admin@datosconsultora.ar")
+            ).first()
+            is None
+        ):
             admin_pw = os.environ.get("ADMIN_PASSWORD")
             if not admin_pw:
-                raise RuntimeError("ADMIN_PASSWORD es obligatoria al crear el administrador inicial.")
-            u = User(
+                raise RuntimeError(
+                    "ADMIN_PASSWORD es obligatoria al crear el administrador inicial."
+                )
+            admin_user = User(
                 nombre="Admin",
                 email="admin@datosconsultora.ar",
                 telefono="5491100000000",
@@ -242,14 +249,27 @@ def init_db(app):
                 email_verificado=True,
                 telefono_verificado=True,
             )
-            u.set_password(admin_pw)
-            db.session.add(u)
-            db.session.commit()
+            admin_user.set_password(admin_pw)
+            db.session.add(admin_user)
+
+        db.session.commit()
 
 
-# ⭐ CLAVE: Crear la app a nivel de módulo para que gunicorn la encuentre
+# Instancia a nivel de módulo mantenida por compatibilidad con `gunicorn app:app`.
 app = create_app()
 
-# ⭐ Inicializar la BD automáticamente al arrancar (solo si no existe el admin)
 with app.app_context():
     init_db(app)
+
+__all__ = [
+    "Base",
+    "Settings",
+    "app",
+    "create_app",
+    "csrf",
+    "db",
+    "get_settings",
+    "init_db",
+    "login_manager",
+    "mail",
+]

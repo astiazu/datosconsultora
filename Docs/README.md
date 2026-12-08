@@ -22,6 +22,7 @@ Esta carpeta centraliza el análisis técnico completo, los hallazgos de auditor
 | Documento | Contenido |
 |---|---|
 | [BITACORA.md](./BITACORA.md) | Registro cronológico de análisis, hallazgos, decisiones y próximos pasos. |
+| [CONVENCIONES.md](./CONVENCIONES.md) | Reglas de código: Google Style Docstrings, docstring de scripts, SQLAlchemy 2.0 y Pydantic v2. |
 | [01_ARQUITECTURA_Y_STACK.md](./01_ARQUITECTURA_Y_STACK.md) | Stack real, arquitectura por capas, mapa de 14 Blueprints, workers y deploy en Render. |
 | [02_BASE_DE_DATOS_Y_MODELOS.md](./02_BASE_DE_DATOS_Y_MODELOS.md) | Los 21 modelos SQLAlchemy, diagrama ER, migraciones ad-hoc y problemas de persistencia. |
 | [03_MOTOR_MIC_Y_CONECTORES.md](./03_MOTOR_MIC_Y_CONECTORES.md) | Arquitectura del MIC, prompts, proveedores LLM, conectores de redes y agentes. |
